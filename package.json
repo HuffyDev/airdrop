@@ -1,0 +1,9 @@
+{
+  "name": "pumpathon",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pumpathon - live stream countdown where every holder adds time",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

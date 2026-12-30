@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Pumpathon control</title>
+<link rel="icon" href="/logo.webp" type="image/webp">
+<style>
+  body { margin: 0; background: #000; color: #eee; font: 14px/1.5 ui-monospace, Menlo, monospace; display: grid; place-items: center; min-height: 100vh; }
+  main { width: min(420px, 90vw); }
+  h1 { font-size: 16px; letter-spacing: .1em; text-transform: uppercase; margin: 0 0 20px; }
+  input, button { width: 100%; box-sizing: border-box; padding: 12px; font: inherit; background: #000; color: #fff; border: 1px solid #333; margin-bottom: 10px; }
+  button { cursor: pointer; }
+  button:hover { border-color: #fff; }
+  .go { background: #fff; color: #000; font-weight: 600; }
+  pre { color: #9a9a9a; white-space: pre-wrap; word-break: break-all; margin-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pumpathon control</h1>
+  <input id="key" type="password" placeholder="Admin key" autocomplete="off">
+  <button class="go" data-a="start">Start the clock (I'm live)</button>
+  <button data-a="status">Check status</button>
+  <button data-a="stop">End the stream now</button>
+  <button data-a="reset">Reset to "starting soon"</button>
+  <pre id="out">Start sets the clock to (current holders × seconds per holder) and begins counting down.</pre>
+</main>
+<script>
+  const key = document.getElementById('key'), out = document.getElementById('out');
+  key.value = sessionStorage.getItem('k') || '';
+  document.querySelectorAll('button').forEach(b => b.addEventListener('click', async () => {
+    const a = b.dataset.a;
+    if ((a === 'start' || a === 'stop' || a === 'reset') && !confirm(b.textContent + '?')) return;
+    sessionStorage.setItem('k', key.value);
+    try {
+      const r = await fetch('/api/admin/' + a, { method: 'POST', headers: { 'x-admin-key': key.value } });
+      const j = await r.json();
+      if (!r.ok) { out.textContent = 'Error: ' + j.error; return; }
+      const total = j.baseSeconds + j.peakHolders * j.secondsPerHolder;
+      out.textContent = [
+        'Holders: ' + j.holders + ' (peak ' + j.peakHolders + ')',
+        'Started: ' + (j.startedAt ? new Date(j.startedAt).toLocaleString() : 'no'),
+        'Ends: ' + (j.endedAt ? 'ended ' + new Date(j.endedAt).toLocaleString() : j.endsAt ? new Date(j.endsAt).toLocaleString() : '—'),
+        'Committed: ' + Math.floor(total / 3600) + 'h ' + Math.floor(total % 3600 / 60) + 'm',
+        'Last chain sync: ' + (j.lastSync ? new Date(j.lastSync).toLocaleTimeString() : 'never'),
+        j.lastError ? 'Last error: ' + j.lastError : ''
+      ].join('\n');
+    } catch (e) { out.textContent = 'Error: ' + e.message; }
+  }));
+</script>
+</body>
+</html>

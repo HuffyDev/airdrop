@@ -1,0 +1,205 @@
+// Pumpathon server — zero dependencies, Node 18+.
+// Timer rule: total live time = BASE_SECONDS + peakHolders * SECONDS_PER_HOLDER.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+// tiny .env loader (Replit Secrets work too)
+try {
+  for (const line of fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
+    if (m && !line.trim().startsWith('#') && process.env[m[1]] === undefined) process.env[m[1]] = m[2];
+  }
+} catch {}
+
+const PORT = Number(process.env.PORT) || 3000;
+const HELIUS_API_KEY = process.env.HELIUS_API_KEY || '';
+const TOKEN_MINT = process.env.TOKEN_MINT || '';
+const ADMIN_KEY = process.env.ADMIN_KEY || '';
+const SECONDS_PER_HOLDER = Number(process.env.SECONDS_PER_HOLDER) || 10;
+const BASE_SECONDS = Number(process.env.BASE_SECONDS) || 0;
+const HOLDER_POLL_MS = (Number(process.env.HOLDER_POLL_SECONDS) || 20) * 1000;
+const STREAM_URL = process.env.STREAM_URL || (TOKEN_MINT ? `https://pump.fun/coin/${TOKEN_MINT}` : 'https://pump.fun');
+const DEMO = !HELIUS_API_KEY || !TOKEN_MINT;
+
+const DATA_DIR = path.join(__dirname, 'data');
+const STATE_FILE = path.join(DATA_DIR, 'state.json');
+
+let state = { startedAt: null, endedAt: null, holders: 0, peakHolders: 0, events: [], market: null, lastSync: null };
+
+if (!DEMO) {
+  try { Object.assign(state, JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'))); } catch {}
+  const t = Date.parse(process.env.START_TIME || '');
+  if (!state.startedAt && t) state.startedAt = t;
+}
+
+let saveTimer = null;
+function save() {
+  if (DEMO || saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    fs.mkdir(DATA_DIR, { recursive: true }, () =>
+      fs.writeFile(STATE_FILE, JSON.stringify(state), () => {}));
+  }, 500);
+}
+
+const totalMs = () => (BASE_SECONDS + state.peakHolders * SECONDS_PER_HOLDER) * 1000;
+const endsAt = () => (state.startedAt ? state.startedAt + totalMs() : null);
+
+function checkEnded() {
+  if (state.startedAt && !state.endedAt && Date.now() >= state.startedAt && Date.now() >= endsAt()) {
+    state.endedAt = endsAt();
+    save();
+  }
+}
+
+function setHolders(n) {
+  checkEnded();
+  state.holders = n;
+  state.lastSync = Date.now();
+  if (!state.endedAt && n > state.peakHolders) {
+    const added = n - state.peakHolders;
+    // the very first sync is the starting balance, not a "new holder" event
+    if (state.peakHolders > 0) {
+      state.events.unshift({ t: Date.now(), added, seconds: added * SECONDS_PER_HOLDER, holders: n });
+      state.events.length = Math.min(state.events.length, 40);
+    }
+    state.peakHolders = n;
+  }
+  save();
+}
+
+// ---- data sources -------------------------------------------------------
+async function rpc(method, params) {
+  const r = await fetch(`https://mainnet.helius-rpc.com/?api-key=${HELIUS_API_KEY}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!r.ok) throw new Error(`Helius HTTP ${r.status}`);
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message || 'Helius RPC error');
+  return j.result;
+}
+
+// Unique wallets with a non-zero balance (Helius DAS getTokenAccounts, paginated).
+async function fetchHolderCount() {
+  const owners = new Set();
+  let cursor;
+  for (let page = 0; page < 200; page++) {
+    const res = await rpc('getTokenAccounts', { mint: TOKEN_MINT, limit: 1000, cursor });
+    const list = (res && res.token_accounts) || [];
+    for (const a of list) if (Number(a.amount) > 0) owners.add(a.owner);
+    cursor = res && res.cursor;
+    if (!cursor || list.length === 0) break;
+  }
+  return owners.size;
+}
+
+let syncing = false;
+let lastError = null;
+async function syncHolders() {
+  if (syncing) return;
+  syncing = true;
+  try {
+    setHolders(await fetchHolderCount());
+    lastError = null;
+  } catch (e) {
+    lastError = e.message;
+    console.error('[holders]', e.message);
+  } finally {
+    syncing = false;
+  }
+}
+
+async function syncMarket() {
+  try {
+    const r = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${TOKEN_MINT}`, { signal: AbortSignal.timeout(10000) });
+    const pairs = await r.json();
+    if (!Array.isArray(pairs) || !pairs.length) return;
+    const p = pairs.sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))[0];
+    state.market = {
+      name: p.baseToken?.name, symbol: p.baseToken?.symbol,
+      priceUsd: Number(p.priceUsd) || null, marketCap: p.marketCap || p.fdv || null,
+    };
+  } catch {}
+}
+
+if (DEMO) {
+  // Simulated data so the site is fully explorable before keys are plugged in.
+  state.peakHolders = state.holders = 2140;
+  state.startedAt = Date.now() - (3 * 3600 + 47 * 60) * 1000;
+  state.market = { name: 'Pumpathon', symbol: 'PUMPATHON', priceUsd: 0.000412, marketCap: 412000 };
+  setInterval(() => {
+    if (Math.random() < 0.55) setHolders(state.peakHolders + 1 + Math.floor(Math.random() * 3));
+  }, 4000);
+} else {
+  syncHolders(); syncMarket();
+  setInterval(syncHolders, HOLDER_POLL_MS);
+  setInterval(syncMarket, 60000);
+}
+setInterval(checkEnded, 1000);
+
+// ---- http ---------------------------------------------------------------
+function publicState() {
+  checkEnded();
+  return {
+    demo: DEMO, mint: TOKEN_MINT, streamUrl: STREAM_URL, now: Date.now(),
+    startedAt: state.startedAt, endsAt: endsAt(), endedAt: state.endedAt,
+    holders: state.holders, peakHolders: state.peakHolders,
+    secondsPerHolder: SECONDS_PER_HOLDER, baseSeconds: BASE_SECONDS,
+    events: state.events.slice(0, 12), market: state.market, lastSync: state.lastSync,
+  };
+}
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
+  '.webp': 'image/webp', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json' };
+const PUBLIC = path.join(__dirname, 'public');
+
+function json(res, code, body) {
+  res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname;
+
+  if (p === '/api/state') return json(res, 200, publicState());
+
+  if (p.startsWith('/api/admin/')) {
+    if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
+    if (DEMO) return json(res, 400, { error: 'Demo mode: set HELIUS_API_KEY and TOKEN_MINT first' });
+    const key = req.headers['x-admin-key'] || url.searchParams.get('key') || '';
+    if (!ADMIN_KEY || key !== ADMIN_KEY) return json(res, 401, { error: 'Wrong admin key' });
+    const action = p.slice('/api/admin/'.length);
+    if (action === 'start') {
+      state.startedAt = Date.now(); state.endedAt = null; state.events = [];
+      state.peakHolders = state.holders; // the clock starts from who holds right now
+    } else if (action === 'stop') {
+      if (state.startedAt && !state.endedAt) state.endedAt = Date.now();
+    } else if (action === 'reset') {
+      state.startedAt = null; state.endedAt = null; state.events = []; state.peakHolders = state.holders;
+    } else if (action === 'status') {
+      return json(res, 200, { ...publicState(), lastError });
+    } else return json(res, 404, { error: 'Unknown action' });
+    save();
+    return json(res, 200, { ok: true, ...publicState() });
+  }
+
+  let file = p === '/' ? '/index.html' : p === '/admin' ? '/admin.html' : p;
+  file = path.normalize(path.join(PUBLIC, file));
+  if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, buf) => {
+    if (err) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
+    const ext = path.extname(file);
+    res.writeHead(200, { 'content-type': MIME[ext] || 'application/octet-stream',
+      'cache-control': ext === '.html' ? 'no-cache' : 'public, max-age=86400' });
+    res.end(buf);
+  });
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Pumpathon running on :${PORT} ${DEMO ? '(DEMO mode — set HELIUS_API_KEY + TOKEN_MINT)' : `tracking ${TOKEN_MINT}`}`);
+});
