@@ -14,13 +14,13 @@ try {
 
 const PORT = Number(process.env.PORT) || 3000;
 const HELIUS_API_KEY = process.env.HELIUS_API_KEY || '';
-const TOKEN_MINT = process.env.TOKEN_MINT || '';
+const TOKEN_MINT = process.env.TOKEN_MINT || 'Ei12VM85B4sutEhjPE6Nb428Ajro9HsEZyCnv2aPpump';
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const SECONDS_PER_HOLDER = Number(process.env.SECONDS_PER_HOLDER) || 10;
 const BASE_SECONDS = Number(process.env.BASE_SECONDS) || 0;
 const HOLDER_POLL_MS = (Number(process.env.HOLDER_POLL_SECONDS) || 20) * 1000;
 const STREAM_URL = process.env.STREAM_URL || (TOKEN_MINT ? `https://pump.fun/coin/${TOKEN_MINT}` : 'https://pump.fun');
-const DEMO = !HELIUS_API_KEY || !TOKEN_MINT;
+const DEMO = !HELIUS_API_KEY; // without a Helius key the holder count is simulated
 
 const DATA_DIR = path.join(__dirname, 'data');
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
@@ -130,7 +130,7 @@ if (DEMO) {
   // Simulated data so the site is fully explorable before keys are plugged in.
   state.peakHolders = state.holders = 2140;
   state.startedAt = Date.now() - (3 * 3600 + 47 * 60) * 1000;
-  state.market = { name: 'Pumpathon', symbol: 'PUMPATHON', priceUsd: 0.000412, marketCap: 412000 };
+  syncMarket(); setInterval(syncMarket, 60000);
   setInterval(() => {
     if (Math.random() < 0.55) setHolders(state.peakHolders + 1 + Math.floor(Math.random() * 3));
   }, 4000);
@@ -170,7 +170,7 @@ const server = http.createServer((req, res) => {
 
   if (p.startsWith('/api/admin/')) {
     if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
-    if (DEMO) return json(res, 400, { error: 'Demo mode: set HELIUS_API_KEY and TOKEN_MINT first' });
+    if (DEMO) return json(res, 400, { error: 'Demo mode: set HELIUS_API_KEY first' });
     const key = req.headers['x-admin-key'] || url.searchParams.get('key') || '';
     if (!ADMIN_KEY || key !== ADMIN_KEY) return json(res, 401, { error: 'Wrong admin key' });
     const action = p.slice('/api/admin/'.length);
@@ -201,5 +201,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Pumpathon running on :${PORT} ${DEMO ? '(DEMO mode — set HELIUS_API_KEY + TOKEN_MINT)' : `tracking ${TOKEN_MINT}`}`);
+  console.log(`Pumpathon running on :${PORT} ${DEMO ? '(DEMO holder count — set HELIUS_API_KEY)' : `tracking ${TOKEN_MINT}`}`);
 });
