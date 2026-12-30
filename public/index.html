@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PUMPATHON — every holder adds time</title>
-<meta name="description" content="Live on pump.fun until the clock hits zero. Every holder adds 10 seconds.">
+<meta name="description" content="Live on pump.fun until the clock hits zero. Every holder with $1 or more adds 10 seconds.">
 <meta name="theme-color" content="#000000">
 <link rel="icon" href="/logo.webp" type="image/webp">
 <meta property="og:title" content="PUMPATHON">
@@ -300,7 +300,7 @@ footer { border-top: 1px solid var(--line); padding: 22px 0 40px; display: flex;
   </section>
 
   <section class="stats">
-    <div class="stat"><label>Holders</label><strong id="sHolders">—</strong><span id="sHoldersSub">wallets holding right now</span></div>
+    <div class="stat"><label>Holders</label><strong id="sHolders">—</strong><span id="sHoldersSub">wallets holding $1 or more</span></div>
     <div class="stat"><label>Time from holders</label><strong id="sAdded">—</strong><span id="sAddedSub">&nbsp;</span></div>
     <div class="stat"><label>Live for</label><strong id="sElapsed">—</strong><span id="sElapsedSub">&nbsp;</span></div>
     <div class="stat"><label>Market cap</label><strong id="sMcap">—</strong><span id="sMcapSub">&nbsp;</span></div>
@@ -314,8 +314,8 @@ footer { border-top: 1px solid var(--line); padding: 22px 0 40px; display: flex;
     <p class="kicker rv">How it works</p>
     <h2 class="h rv">You buy. The clock grows. <em>I stay live.</em></h2>
     <div class="steps">
-      <div class="step rv"><div class="n">01</div><h3>Someone buys the coin</h3><p>Any wallet that ends up holding the token counts as one holder, no matter the size of the bag.</p></div>
-      <div class="step rv" style="--dl:.08s"><div class="n">02</div><h3>The chain gets read</h3><p>Every 20 seconds the site reads every token account from Solana and counts the wallets with a balance above zero.</p></div>
+      <div class="step rv"><div class="n">01</div><h3>Someone buys the coin</h3><p>Any wallet holding at least <span data-min>$1</span> of the token counts as one holder. A bigger bag still counts once.</p></div>
+      <div class="step rv" style="--dl:.08s"><div class="n">02</div><h3>The chain gets read</h3><p>Every 20 seconds the site reads every token account from Solana, prices each bag, and counts the wallets worth <span data-min>$1</span> or more.</p></div>
       <div class="step rv" style="--dl:.16s"><div class="n">03</div><h3>Time lands on the clock</h3><p id="stepRate">Each holder is worth 10 seconds. A new holder pushes the end of the stream back by exactly that much.</p></div>
       <div class="step rv" style="--dl:.24s"><div class="n">04</div><h3>I can't log off</h3><p>The stream on pump.fun keeps going until the countdown reads zero. More holders, longer night.</p></div>
     </div>
@@ -369,7 +369,7 @@ footer { border-top: 1px solid var(--line); padding: 22px 0 40px; display: flex;
   <div class="lower rv" style="padding-top:0;padding-bottom:0">
     <div class="rules">
       <div class="big" id="ruleBig">1 holder = +10s</div>
-      <p><b>Every wallet that holds the coin adds time to the clock.</b> The stream on pump.fun can't end until the countdown reaches zero.</p>
+      <p><b>Every wallet holding <span data-min>$1</span> or more adds time to the clock.</b> The stream on pump.fun can't end until the countdown reaches zero.</p>
       <p><b>Time is only ever added.</b> The clock runs off the highest holder count reached, so selling doesn't take seconds back off.</p>
       <p><b>The count comes straight from the chain.</b> Holders are read from Solana every few seconds and the clock updates on its own. No refresh needed.</p>
     </div>
@@ -386,8 +386,8 @@ footer { border-top: 1px solid var(--line); padding: 22px 0 40px; display: flex;
     <div class="faq">
       <h2 class="h rv">The fine print, <em>in plain words.</em></h2>
       <div class="rv" style="--dl:.1s">
-        <details open><summary>What counts as a holder?</summary><p>Any wallet with a balance above zero. Each wallet counts once, whether it holds a little or a lot.</p></details>
-        <details><summary>If people sell, does the clock go down?</summary><p>No. The clock runs off the highest holder count the coin has reached. Time can be added, never removed.</p></details>
+        <details open><summary>What counts as a holder?</summary><p>Any wallet holding at least <span data-min>$1</span> worth of the coin at the current price. Each wallet counts once, however big the bag. Dust wallets below <span data-min>$1</span> don't count.</p></details>
+        <details><summary>If people sell or the price drops, does the clock go down?</summary><p>No. The clock runs off the highest holder count the coin has reached. Time can be added, never removed.</p></details>
         <details><summary>How fast does a buy show up?</summary><p>The site reads the chain every 20 seconds, and this page refreshes itself every 4. A new holder is on the clock in well under a minute.</p></details>
         <details><summary>When does the clock start?</summary><p>When I go live. It opens at the current holder count times the rate, then counts down in real time while new holders push the end further out.</p></details>
         <details><summary>What happens at zero?</summary><p>The stream is complete and the clock is locked. Holders who arrive after that don't restart it.</p></details>
@@ -418,7 +418,7 @@ footer { border-top: 1px solid var(--line); padding: 22px 0 40px; display: flex;
 (() => {
   const $ = id => document.getElementById(id);
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let S = null, offset = 0, lastPeak = null, seenEvents = new Set(), firstLoad = true;
+  let MIN = '$1', S = null, offset = 0, lastPeak = null, seenEvents = new Set(), firstLoad = true;
 
   // ---------- formatting ----------
   const pad = n => String(n).padStart(2, '0');
@@ -473,7 +473,7 @@ footer { border-top: 1px solid var(--line); padding: 22px 0 40px; display: flex;
     if (live) {
       showClock(S.endsAt - now);
       $('eyebrow').textContent = 'Live until this hits zero.';
-      $('status').innerHTML = `Every new holder adds <b>${S.secondsPerHolder} seconds</b>. Stream ends <b>${new Date(S.endsAt - offset).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</b> unless more people buy.`;
+      $('status').innerHTML = `Every new holder with <b>${MIN}+</b> adds <b>${S.secondsPerHolder} seconds</b>. Stream ends <b>${new Date(S.endsAt - offset).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</b> unless more people buy.`;
     } else if (ended) {
       showClock(0);
       $('eyebrow').textContent = 'The clock ran out.';
@@ -501,8 +501,10 @@ footer { border-top: 1px solid var(--line); padding: 22px 0 40px; display: flex;
 
   function render() {
     const sph = S.secondsPerHolder;
+    MIN = S.minHolderUsd > 0 ? '$' + S.minHolderUsd : 'any amount';
+    document.querySelectorAll('[data-min]').forEach(e => e.textContent = S.minHolderUsd > 0 ? '$' + S.minHolderUsd : 'anything');
     setText('sHolders', S.holders.toLocaleString(), true);
-    $('sHoldersSub').textContent = S.peakHolders > S.holders ? `peak ${S.peakHolders.toLocaleString()}` : 'wallets holding right now';
+    $('sHoldersSub').textContent = S.peakHolders > S.holders ? `peak ${S.peakHolders.toLocaleString()}` : `wallets holding ${MIN} or more`;
     setText('sAdded', fmtSecs(S.peakHolders * sph), true);
     $('sAddedSub').textContent = `${S.peakHolders.toLocaleString()} × ${sph}s`;
     setText('sMcap', fmtUsd(S.market && S.market.marketCap));

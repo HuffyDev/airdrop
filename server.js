@@ -18,6 +18,7 @@ const TOKEN_MINT = process.env.TOKEN_MINT || 'Ei12VM85B4sutEhjPE6Nb428Ajro9HsEZy
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const SECONDS_PER_HOLDER = Number(process.env.SECONDS_PER_HOLDER) || 10;
 const BASE_SECONDS = Number(process.env.BASE_SECONDS) || 0;
+const MIN_HOLDER_USD = process.env.MIN_HOLDER_USD !== undefined ? Number(process.env.MIN_HOLDER_USD) : 1; // only wallets holding at least this much count
 const HOLDER_POLL_MS = (Number(process.env.HOLDER_POLL_SECONDS) || 20) * 1000;
 const STREAM_URL = process.env.STREAM_URL || (TOKEN_MINT ? `https://pump.fun/coin/${TOKEN_MINT}` : 'https://pump.fun');
 const DEMO = !HELIUS_API_KEY; // without a Helius key the holder count is simulated
@@ -83,18 +84,38 @@ async function rpc(method, params) {
   return j.result;
 }
 
-// Unique wallets with a non-zero balance (Helius DAS getTokenAccounts, paginated).
+let decimals = null;
+let priceAt = 0;
+async function getPriceUsd() {
+  if (Date.now() - priceAt > 15000) await syncMarket();
+  if (state.market && state.market.priceUsd && Date.now() - priceAt < 120000) return state.market.priceUsd;
+  // fallback: Helius' own price for the asset
+  const a = await rpc('getAsset', { id: TOKEN_MINT }).catch(() => null);
+  const p = a && a.token_info && a.token_info.price_info && a.token_info.price_info.price_per_token;
+  return Number(p) || null;
+}
+
+// Unique wallets whose balance is worth at least MIN_HOLDER_USD (Helius DAS getTokenAccounts, paginated).
 async function fetchHolderCount() {
-  const owners = new Set();
+  let minRaw = 0;
+  if (MIN_HOLDER_USD > 0) {
+    if (decimals === null) decimals = (await rpc('getTokenSupply', [TOKEN_MINT])).value.decimals;
+    const price = await getPriceUsd();
+    if (!price) throw new Error(`No price for the coin yet, so $${MIN_HOLDER_USD}+ holders can't be counted`);
+    minRaw = (MIN_HOLDER_USD / price) * 10 ** decimals;
+  }
+  const owners = new Map();
   let cursor;
   for (let page = 0; page < 200; page++) {
     const res = await rpc('getTokenAccounts', { mint: TOKEN_MINT, limit: 1000, cursor });
     const list = (res && res.token_accounts) || [];
-    for (const a of list) if (Number(a.amount) > 0) owners.add(a.owner);
+    for (const a of list) owners.set(a.owner, (owners.get(a.owner) || 0) + Number(a.amount));
     cursor = res && res.cursor;
     if (!cursor || list.length === 0) break;
   }
-  return owners.size;
+  let n = 0;
+  for (const amt of owners.values()) if (amt > 0 && amt >= minRaw) n++;
+  return n;
 }
 
 let syncing = false;
@@ -123,6 +144,7 @@ async function syncMarket() {
       name: p.baseToken?.name, symbol: p.baseToken?.symbol,
       priceUsd: Number(p.priceUsd) || null, marketCap: p.marketCap || p.fdv || null,
     };
+    if (state.market.priceUsd) priceAt = Date.now();
   } catch {}
 }
 
@@ -135,9 +157,9 @@ if (DEMO) {
     if (Math.random() < 0.55) setHolders(state.peakHolders + 1 + Math.floor(Math.random() * 3));
   }, 4000);
 } else {
-  syncHolders(); syncMarket();
+  syncHolders();
   setInterval(syncHolders, HOLDER_POLL_MS);
-  setInterval(syncMarket, 60000);
+  setInterval(syncMarket, 30000);
 }
 setInterval(checkEnded, 1000);
 
@@ -148,7 +170,7 @@ function publicState() {
     demo: DEMO, mint: TOKEN_MINT, streamUrl: STREAM_URL, now: Date.now(),
     startedAt: state.startedAt, endsAt: endsAt(), endedAt: state.endedAt,
     holders: state.holders, peakHolders: state.peakHolders,
-    secondsPerHolder: SECONDS_PER_HOLDER, baseSeconds: BASE_SECONDS,
+    secondsPerHolder: SECONDS_PER_HOLDER, baseSeconds: BASE_SECONDS, minHolderUsd: MIN_HOLDER_USD,
     events: state.events.slice(0, 12), market: state.market, lastSync: state.lastSync,
   };
 }
