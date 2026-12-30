@@ -47,15 +47,7 @@ function save() {
 const totalMs = () => (BASE_SECONDS + state.peakHolders * SECONDS_PER_HOLDER) * 1000;
 const endsAt = () => (state.startedAt ? state.startedAt + totalMs() : null);
 
-function checkEnded() {
-  if (state.startedAt && !state.endedAt && Date.now() >= state.startedAt && Date.now() >= endsAt()) {
-    state.endedAt = endsAt();
-    save();
-  }
-}
-
 function setHolders(n) {
-  checkEnded();
   state.holders = n;
   state.lastSync = Date.now();
   if (!state.endedAt && n > state.peakHolders) {
@@ -85,6 +77,7 @@ async function rpc(method, params) {
 }
 
 let decimals = null;
+let tokenProgram = null;
 let priceAt = 0;
 async function getPriceUsd() {
   if (Date.now() - priceAt > 15000) await syncMarket();
@@ -95,7 +88,7 @@ async function getPriceUsd() {
   return Number(p) || null;
 }
 
-// Unique wallets whose balance is worth at least MIN_HOLDER_USD (Helius DAS getTokenAccounts, paginated).
+// Unique wallets whose balance is worth at least MIN_HOLDER_USD.
 async function fetchHolderCount() {
   let minRaw = 0;
   if (MIN_HOLDER_USD > 0) {
@@ -104,14 +97,20 @@ async function fetchHolderCount() {
     if (!price) throw new Error(`No price for the coin yet, so $${MIN_HOLDER_USD}+ holders can't be counted`);
     minRaw = (MIN_HOLDER_USD / price) * 10 ** decimals;
   }
+  // Read token accounts straight from the token program that owns the mint.
+  // Works for both classic SPL tokens and Token-2022 (what pump.fun mints now).
+  if (!tokenProgram) tokenProgram = (await rpc('getAccountInfo', [TOKEN_MINT, { encoding: 'base64', dataSlice: { offset: 0, length: 0 } }])).value.owner;
+  const accounts = await rpc('getProgramAccounts', [tokenProgram, {
+    encoding: 'base64',
+    dataSlice: { offset: 32, length: 40 }, // owner (32 bytes) + amount (u64)
+    filters: [{ memcmp: { offset: 0, bytes: TOKEN_MINT } }],
+  }]);
   const owners = new Map();
-  let cursor;
-  for (let page = 0; page < 200; page++) {
-    const res = await rpc('getTokenAccounts', { mint: TOKEN_MINT, limit: 1000, cursor });
-    const list = (res && res.token_accounts) || [];
-    for (const a of list) owners.set(a.owner, (owners.get(a.owner) || 0) + Number(a.amount));
-    cursor = res && res.cursor;
-    if (!cursor || list.length === 0) break;
+  for (const a of accounts) {
+    const buf = Buffer.from(a.account.data[0], 'base64');
+    if (buf.length < 40) continue;
+    const owner = buf.subarray(0, 32).toString('hex');
+    owners.set(owner, (owners.get(owner) || 0) + Number(buf.readBigUInt64LE(32)));
   }
   let n = 0;
   for (const amt of owners.values()) if (amt > 0 && amt >= minRaw) n++;
@@ -161,11 +160,9 @@ if (DEMO) {
   setInterval(syncHolders, HOLDER_POLL_MS);
   setInterval(syncMarket, 30000);
 }
-setInterval(checkEnded, 1000);
 
 // ---- http ---------------------------------------------------------------
 function publicState() {
-  checkEnded();
   return {
     demo: DEMO, mint: TOKEN_MINT, streamUrl: STREAM_URL, now: Date.now(),
     startedAt: state.startedAt, endsAt: endsAt(), endedAt: state.endedAt,
