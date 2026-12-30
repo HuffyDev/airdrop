@@ -389,7 +389,7 @@ footer { border-top: 1px solid var(--line); padding: 22px 0 40px; display: flex;
         <details open><summary>What counts as a holder?</summary><p>Any wallet holding at least <span data-min>$1</span> worth of the coin at the current price. Each wallet counts once, however big the bag. Dust wallets below <span data-min>$1</span> don't count.</p></details>
         <details><summary>If people sell or the price drops, does the clock go down?</summary><p>No. The clock runs off the highest holder count the coin has reached. Time can be added, never removed.</p></details>
         <details><summary>How fast does a buy show up?</summary><p>The site reads the chain every 20 seconds, and this page refreshes itself every 4. A new holder is on the clock in well under a minute.</p></details>
-        <details><summary>When does the clock start?</summary><p>When I go live. It opens at the current holder count times the rate, then counts down in real time while new holders push the end further out.</p></details>
+        <details><summary>When does the clock start?</summary><p>On its own, the moment the coin launches and has its first holder. It opens at the holder count times the rate, then counts down in real time while new holders push the end further out.</p></details>
         <details><summary>What happens at zero?</summary><p>The stream is over. I end it from my side, and once I do the clock is locked for good. Holders who arrive after that don't restart it.</p></details>
         <details><summary>Where do I watch?</summary><p>On the coin's page on <a data-watch href="https://pump.fun" target="_blank" rel="noopener" style="border-bottom:1px solid #666">pump.fun</a>. Follow <a href="https://x.com/Huffythe3rd" target="_blank" rel="noopener" style="border-bottom:1px solid #666">@Huffythe3rd</a> on X for when I go live.</p></details>
         <details><summary>Is this financial advice?</summary><p>No. It's a memecoin attached to a very long stream. Only put in what you're fine losing.</p></details>
@@ -468,7 +468,7 @@ footer { border-top: 1px solid var(--line); padding: 22px 0 40px; display: flex;
 
     $('clock').classList.toggle('idle', !live);
     $('pill').classList.toggle('live', live);
-    $('pillText').textContent = live ? 'Live now' : ended ? 'Ended' : 'Offline';
+    $('pillText').textContent = live ? 'Live now' : S.endedAt ? 'Ended' : ended ? 'At zero' : 'Offline';
 
     if (live) {
       showClock(S.endsAt - now);
@@ -476,12 +476,20 @@ footer { border-top: 1px solid var(--line); padding: 22px 0 40px; display: flex;
       $('status').innerHTML = `Every new holder with <b>${MIN}+</b> adds <b>${S.secondsPerHolder} seconds</b>. Stream ends <b>${new Date(S.endsAt - offset).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</b> unless more people buy.`;
     } else if (ended) {
       showClock(0);
-      $('eyebrow').textContent = 'The clock ran out.';
-      $('status').innerHTML = `Stream complete after <b>${fmtDur(elapsed)}</b> live. Thank you.`;
+      if (S.endedAt) {
+        $('eyebrow').textContent = 'The clock ran out.';
+        $('status').innerHTML = `Stream complete after <b>${fmtDur(elapsed)}</b> live. Thank you.`;
+      } else {
+        const need = Math.floor((now - S.endsAt) / 1000 / S.secondsPerHolder) + 1;
+        $('eyebrow').textContent = 'The clock is at zero.';
+        $('status').innerHTML = `<b>${need.toLocaleString()} more holder${need > 1 ? 's' : ''}</b> with ${MIN}+ put${need > 1 ? '' : 's'} time back on it.`;
+      }
     } else {
       showClock(S.startedAt ? S.startedAt - now : total);
       $('eyebrow').textContent = S.startedAt ? 'Going live in' : 'Starting soon.';
       $('status').innerHTML = S.startedAt ? `The clock opens at <b>${fmtDur(total)}</b> and grows with every holder.`
+        : !S.launched ? 'Waiting for the coin to launch. The clock starts on its own the moment it does.'
+        : S.autoStart && !total ? `The coin is live. The clock starts with the first holder of ${MIN} or more.`
         : `The clock is already at <b>${fmtDur(total)}</b>, and every holder before the start adds more.`;
     }
 

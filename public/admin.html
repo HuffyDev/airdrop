@@ -21,11 +21,11 @@
 <main>
   <h1>Pumpathon control</h1>
   <input id="key" type="password" placeholder="Admin key" autocomplete="off">
-  <button class="go" data-a="start">Start the clock (I'm live)</button>
+  <button class="go" data-a="start">Restart the clock from now</button>
   <button data-a="status">Check status</button>
   <button data-a="stop">End the stream now</button>
   <button data-a="reset">Reset to "starting soon"</button>
-  <pre id="out">Start sets the clock to (current holders × seconds per holder) and begins counting down.</pre>
+  <pre id="out">The clock starts by itself once the coin has its first holder. Use these to restart it, end it, or hold it on "starting soon".</pre>
 </main>
 <script>
   const key = document.getElementById('key'), out = document.getElementById('out');

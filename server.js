@@ -23,13 +23,20 @@ const HOLDER_POLL_MS = (Number(process.env.HOLDER_POLL_SECONDS) || 20) * 1000;
 const STREAM_URL = process.env.STREAM_URL || (TOKEN_MINT ? `https://pump.fun/coin/${TOKEN_MINT}` : 'https://pump.fun');
 const DEMO = !HELIUS_API_KEY; // without a Helius key the holder count is simulated
 
+const AUTO_START = process.env.AUTO_START !== 'false'; // start the clock by itself as soon as the coin has holders
+
 const DATA_DIR = path.join(__dirname, 'data');
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
 
 let state = { startedAt: null, endedAt: null, holders: 0, peakHolders: 0, events: [], market: null, lastSync: null };
 
 if (!DEMO) {
-  try { Object.assign(state, JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'))); } catch {}
+  try {
+    const saved = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    // a different CA in secrets means a different coin: start clean
+    if (saved.mint === TOKEN_MINT) Object.assign(state, saved);
+  } catch {}
+  state.mint = TOKEN_MINT;
   const t = Date.parse(process.env.START_TIME || '');
   if (!state.startedAt && t) state.startedAt = t;
 }
@@ -58,6 +65,10 @@ function setHolders(n) {
       state.events.length = Math.min(state.events.length, 40);
     }
     state.peakHolders = n;
+  }
+  if (AUTO_START && !DEMO && !state.startedAt && !state.hold && n > 0) {
+    state.startedAt = Date.now(); state.endedAt = null; state.events = [];
+    console.log(`[clock] coin is live with ${n} holders, clock started`);
   }
   save();
 }
@@ -90,6 +101,13 @@ async function getPriceUsd() {
 
 // Unique wallets whose balance is worth at least MIN_HOLDER_USD.
 async function fetchHolderCount() {
+  // Read token accounts straight from the token program that owns the mint.
+  // Works for both classic SPL tokens and Token-2022 (what pump.fun mints now).
+  if (!tokenProgram) {
+    const info = await rpc('getAccountInfo', [TOKEN_MINT, { encoding: 'base64', dataSlice: { offset: 0, length: 0 } }]);
+    if (!info || !info.value) throw new Error('Coin has not launched yet (CA not on chain)');
+    tokenProgram = info.value.owner;
+  }
   let minRaw = 0;
   if (MIN_HOLDER_USD > 0) {
     if (decimals === null) decimals = (await rpc('getTokenSupply', [TOKEN_MINT])).value.decimals;
@@ -97,9 +115,6 @@ async function fetchHolderCount() {
     if (!price) throw new Error(`No price for the coin yet, so $${MIN_HOLDER_USD}+ holders can't be counted`);
     minRaw = (MIN_HOLDER_USD / price) * 10 ** decimals;
   }
-  // Read token accounts straight from the token program that owns the mint.
-  // Works for both classic SPL tokens and Token-2022 (what pump.fun mints now).
-  if (!tokenProgram) tokenProgram = (await rpc('getAccountInfo', [TOKEN_MINT, { encoding: 'base64', dataSlice: { offset: 0, length: 0 } }])).value.owner;
   const accounts = await rpc('getProgramAccounts', [tokenProgram, {
     encoding: 'base64',
     dataSlice: { offset: 32, length: 40 }, // owner (32 bytes) + amount (u64)
@@ -167,7 +182,7 @@ function publicState() {
     demo: DEMO, mint: TOKEN_MINT, streamUrl: STREAM_URL, now: Date.now(),
     startedAt: state.startedAt, endsAt: endsAt(), endedAt: state.endedAt,
     holders: state.holders, peakHolders: state.peakHolders,
-    secondsPerHolder: SECONDS_PER_HOLDER, baseSeconds: BASE_SECONDS, minHolderUsd: MIN_HOLDER_USD,
+    secondsPerHolder: SECONDS_PER_HOLDER, baseSeconds: BASE_SECONDS, minHolderUsd: MIN_HOLDER_USD, launched: DEMO || !!tokenProgram, autoStart: AUTO_START && !state.hold,
     events: state.events.slice(0, 12), market: state.market, lastSync: state.lastSync,
   };
 }
@@ -194,12 +209,13 @@ const server = http.createServer((req, res) => {
     if (!ADMIN_KEY || key !== ADMIN_KEY) return json(res, 401, { error: 'Wrong admin key' });
     const action = p.slice('/api/admin/'.length);
     if (action === 'start') {
-      state.startedAt = Date.now(); state.endedAt = null; state.events = [];
+      state.startedAt = Date.now(); state.endedAt = null; state.events = []; state.hold = false;
       state.peakHolders = state.holders; // the clock starts from who holds right now
     } else if (action === 'stop') {
       if (state.startedAt && !state.endedAt) state.endedAt = Date.now();
     } else if (action === 'reset') {
       state.startedAt = null; state.endedAt = null; state.events = []; state.peakHolders = state.holders;
+      state.hold = true; // stay on "starting soon" until Start is pressed
     } else if (action === 'status') {
       return json(res, 200, { ...publicState(), lastError });
     } else return json(res, 404, { error: 'Unknown action' });
