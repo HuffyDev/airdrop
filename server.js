@@ -14,7 +14,7 @@ try {
 
 const PORT = Number(process.env.PORT) || 3000;
 const HELIUS_API_KEY = process.env.HELIUS_API_KEY || '';
-const TOKEN_MINT = process.env.TOKEN_MINT || 'Ei12VM85B4sutEhjPE6Nb428Ajro9HsEZyCnv2aPpump';
+const TOKEN_MINT = process.env.TOKEN_MINT || 'CrvobDeQupjoVULC56pAjEk5bqQZxwBgMFTAbEPwpump';
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const SECONDS_PER_HOLDER = Number(process.env.SECONDS_PER_HOLDER) || 10;
 const BASE_SECONDS = Number(process.env.BASE_SECONDS) || 0;
